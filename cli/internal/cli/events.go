@@ -34,14 +34,19 @@ func (a *App) newEventsCommand() *cobra.Command {
 		Use:   "events [DISCOBOX]",
 		Short: "Print discoboxes' state changes as they happen",
 		Long: `Print a line each time a discobox in the project is created, archived or
-deleted, powers up or down, or the program in it starts or stops working,
-finishes, or is blocked on a person.
+deleted, powers up or down, the program in it starts or stops working,
+finishes, or is blocked on a person, or the kernel kills a process in it for
+want of memory.
 
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. A discobox stopped by a person, or one that went
 down any other way, a crash among them, has none.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -100,11 +105,24 @@ type sandboxEventData struct {
 	ErrorMessage *string              `json:"errorMessage,omitempty"`
 	Program      *sandboxEventProgram `json:"program,omitempty"`
 	// DisplayState, Tags and CreatedBySandboxID are ADR 26-11-01-560 §2's.
-	DisplayState       string            `json:"displayState,omitempty"`
-	Tags               map[string]string `json:"tags,omitempty"`
-	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
-	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
-	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	DisplayState       string               `json:"displayState,omitempty"`
+	Tags               map[string]string    `json:"tags,omitempty"`
+	ParentSandboxID    string               `json:"parentSandboxId,omitempty"`
+	CreatedBySandboxID string               `json:"createdBySandboxId,omitempty"`
+	PowerDownReason    string               `json:"powerDownReason,omitempty"`
+	OOMKill            *sandboxEventOOMKill `json:"oomKill,omitempty"`
+}
+
+// sandboxEventOOMKill is an event's last out-of-memory kill, every field of
+// the contract's, since -o json prints the event from this type.
+type sandboxEventOOMKill struct {
+	At         time.Time `json:"at"`
+	Count      int64     `json:"count"`
+	Command    string    `json:"command,omitempty"`
+	PID        int64     `json:"pid,omitempty"`
+	TerminalID string    `json:"terminalId,omitempty"`
+	Limit      string    `json:"limit,omitempty"`
+	LimitBytes int64     `json:"limitBytes,omitempty"`
 }
 
 type sandboxEventProgram struct {
@@ -267,6 +285,14 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 			agent += " " + program.App
 		}
 		fields = append(fields, "agent="+terminalSafe(agent))
+	}
+	if kill := data.OOMKill; kill != nil {
+		fields = append(fields, fmt.Sprintf("oom-kills=%d", kill.Count))
+		if kill.Command != "" {
+			// The process names itself, so its name is quoted: one that holds
+			// " state=stopped" would otherwise read as a field of the line.
+			fields = append(fields, "oom-killed="+terminalSafe(strconv.Quote(kill.Command)))
+		}
 	}
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))
