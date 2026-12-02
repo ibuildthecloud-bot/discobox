@@ -177,6 +177,14 @@ A box that stopped itself says why in `discobox ls`: `stopped (idle)`,
 `discobox events` says `why=idle`, `why=sleep` or `why=exit`. A plain
 `stopped` was stopped by a person, or went down some other way.
 
+When a local pool VM stops answering (a host short of memory can stall it),
+the server restarts the VM, and the boxes that were running in it stop. They
+stay stopped until something uses them. Each says so in the `ERROR` column of
+`discobox ls`, with when and why, until it runs again, and `discobox events`
+says `why=pool-restart`. `discobox admin pool get` shows the pool's last
+restart and how many boxes it stopped. `discobox wait` waits out the restart
+and says so if it stopped the box.
+
 Archiving hides a box and starts its retention lifecycle. Unarchive can
 recover it while retained; purge permanently destroys its data. Push useful
 work to a remote before discarding a box. Shared caches are performance
