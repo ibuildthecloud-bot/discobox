@@ -13,7 +13,9 @@ label; its ID is unambiguous. Names and tags make parallel tasks easier to find.
 `discobox run SOURCE [PROMPT...]` creates a box. A source can be a local
 repository, repository URL, or `OWNER/REPO`. A local source starts at the
 checked-out commit. Uncommitted changes are included only with
-`--include-dirty`; they arrive as uncommitted changes. Additional sources can
+`--include-dirty`; they arrive as uncommitted changes. Submodules checked out
+in a local source arrive with it, at the commits it records; one that is not
+checked out arrives empty, and `discobox run` names it. Additional sources can
 be supplied with `-i`. At a terminal, a directory without Git asks whether to copy it. Without a
 terminal, the directory is copied automatically.
 
