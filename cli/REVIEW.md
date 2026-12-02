@@ -482,10 +482,11 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   first reading `running`. A command that waits on one reads the box when
   refused and waits only through `starting`/`repairing` (`awaitTerminalBox`)
   and that 409 (`primaryTerminalNotUp`), within its own limit; it never
-  starts a stopped box (#1198). The agent's 409 also means a terminal that
-  has ended, and neither the message nor the terminal listing tells them
-  apart: a restarted box lists its last run's primary, ended, until the new
-  one is up. Retry it bounded instead of guessing it final. The pool's 404 is
+  starts a stopped box (#1198). A wait on a terminal whose program exited in
+  this boot answers exit, but the agent's 409 also means a terminal lost
+  with an earlier boot, and neither the message nor the terminal listing
+  tells that apart: a restarted box lists its last run's primary, lost,
+  until the new one is up. Retry it bounded instead of guessing it final. The pool's 404 is
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
