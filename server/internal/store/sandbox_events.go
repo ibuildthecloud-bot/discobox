@@ -78,7 +78,7 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 // the two axes.
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
-	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down",
+	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down", sandboxPoolRestartColumn,
 }
 
 type pendingSandboxEvent struct {
@@ -317,6 +317,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventDa
 	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
 		data.PowerDownReason = powerDown.Reason
 	}
+	data.PoolRestart = sandbox.CurrentPoolRestart()
 	switch {
 	case sandbox.DesiredState == model.DesiredStateArchived || sandbox.State == model.SandboxStateArchived || sandbox.State == model.SandboxStateDeleted:
 		// From the archive on, no pool reports on the sandbox
