@@ -207,7 +207,7 @@ func BuildPromptSandboxBody(ctx context.Context, opts PromptOptions) (*apimodel.
 	if opts.DiscoboxAPI {
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
 	}
-	SetCreateSandboxSize(&body.Config, opts.CPUVCPUs, opts.MemoryBytes)
+	SetCreateSandboxSize(&body.Config.Value, opts.CPUVCPUs, opts.MemoryBytes)
 	skillsArgs, err := SplitSkills(opts.SkillDirs)
 	if err != nil {
 		return nil, nil, err
