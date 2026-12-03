@@ -75,6 +75,23 @@ func TestMatcherAllows(t *testing.T) {
 	}
 }
 
+// A host is read as policy reads it (hostscope.Normalize): every spelling of
+// an allowed address is that address, and a zone that names a link is part
+// of the host, so a link-local address on a named link is not the bare one.
+func TestMatcherReadsEverySpellingOfAnAddress(t *testing.T) {
+	m := NewMatcher([]string{"1.2.3.4", "2001:db8::/32", "fe80::1"})
+	for _, host := range []string{"[::ffff:1.2.3.4]:443", "[::ffff:102:304]", "[::ffff:1.2.3.4%eth0]", "[2001:db8::1%eth0]:443", "[2001:0DB8:0:0::1]"} {
+		if !m.Allows(host) {
+			t.Errorf("Allows(%q) = false, want true", host)
+		}
+	}
+	for _, host := range []string{"[fe80::1%eth0]", "[::1.2.3.4]"} {
+		if m.Allows(host) {
+			t.Errorf("Allows(%q) = true, want false", host)
+		}
+	}
+}
+
 func TestCovers(t *testing.T) {
 	restricted := func(allow ...string) Policy { return Policy{Allow: allow, DenyByDefault: true} }
 	tests := []struct {

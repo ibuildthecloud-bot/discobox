@@ -15,6 +15,8 @@ import (
 	"net"
 	"slices"
 	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/hostscope"
 )
 
 // Policy is one level's egress policy, or the effective policy of a sandbox.
@@ -225,12 +227,10 @@ func (m Matcher) Allows(host string) bool {
 }
 
 // Match is Allows that also says which entry matched host, the first in the
-// entries' normalized order.
+// entries' normalized order. host is read as policy reads it
+// (hostscope.Normalize), so every spelling of one address is that address.
 func (m Matcher) Match(host string) (string, bool) {
-	if only, _, err := net.SplitHostPort(host); err == nil {
-		host = only
-	}
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	host = hostscope.Normalize(host)
 	if ip := net.ParseIP(host); ip != nil {
 		return m.matchIP(ip)
 	}
