@@ -738,6 +738,22 @@ a concurrent rotation elsewhere wins rather than being clobbered, and the
 resolution's expiry is capped by the token's own so the proxy re-resolves as it
 ages out. See ADR 0011.
 
+**A refresh outlives its caller** (`renew`). It runs on a context detached
+from the resolve or report that started it (`context.WithoutCancel`), bounded
+by its own timeouts: `tokenRenewTimeout` for the request, `renewStoreTimeout`
+for the read before it and, separately, the write after. Callers wait on their
+own context and leave when it ends; the refresh carries on and stores the pair
+it rotated. A refresh token rotates on use, so a refresh the endpoint processed
+whose answer was dropped is a spent token kept, and presenting it again can
+have the session revoked (#2006). The refresh is the service's work, as
+`assets`' detached fetches are its: `Stop`, which the process's shutdown
+calls, refuses new ones and waits for those in flight without canceling them,
+since canceling one already sent is the same loss. A refresh sent whose answer
+was lost or unusable anyway (the endpoint's own timeout, a dropped connection,
+a `2xx` whose body broke off, did not parse, or carried no access token) is
+`errRenewalOutcomeUnknown`: backed off like any refresh without a verdict, and
+logged as possibly having spent the refresh token.
+
 A failed refresh serves the token on hand, and the upstream decides whether it
 still works — except a token already past its stated expiry whose refresh got
 no verdict (unreachable, a timeout, a `429`, a `5xx`, an unparseable answer, or

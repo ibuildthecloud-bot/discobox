@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -72,6 +74,13 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 	default:
 		return nil, fmt.Errorf("oauth secret has unknown token request encoding %q", val.TokenRequestEncoding)
 	}
+	// Whether the request was written decides what a failure to hear back
+	// means: before it, the refresh token was never presented; after it, the
+	// endpoint may have rotated the pair (errRenewalOutcomeUnknown).
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
@@ -81,11 +90,18 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 
 	resp, err := tokenHTTPClient.Do(req)
 	if err != nil {
+		if sent.Load() {
+			return nil, fmt.Errorf("%w: oauth refresh request: %w", errRenewalOutcomeUnknown, err)
+		}
 		return nil, fmt.Errorf("oauth refresh request: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			// It said it renewed, and what it renewed to broke off.
+			return nil, fmt.Errorf("%w: oauth refresh response: %w", errRenewalOutcomeUnknown, err)
+		}
 		return nil, err
 	}
 	if refusedStatus(resp.StatusCode) {
@@ -105,12 +121,15 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 			retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()),
 		}
 	}
+	// From here the endpoint said it renewed: a rotating endpoint has spent
+	// the refresh token we hold, so an answer we cannot use is a pair lost,
+	// not merely a bad answer.
 	var out oauthTokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("oauth refresh response: %w", err)
+		return nil, fmt.Errorf("%w: oauth refresh response: %w", errRenewalOutcomeUnknown, err)
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {
-		return nil, fmt.Errorf("oauth refresh response carried no access token")
+		return nil, fmt.Errorf("%w: oauth refresh response carried no access token", errRenewalOutcomeUnknown)
 	}
 
 	rotated := *val

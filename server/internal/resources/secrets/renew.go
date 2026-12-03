@@ -30,6 +30,12 @@ const tokenRenewSkew = 5 * time.Minute
 // tokenRenewTimeout bounds a single upstream renewal.
 const tokenRenewTimeout = 30 * time.Second
 
+// renewStoreTimeout bounds each of a renewal's store steps: the read before
+// the refresh, and the write of what it renewed after. The write has a bound
+// of its own, so a refresh that took its whole tokenRenewTimeout still has the
+// time to keep the pair it rotated.
+const renewStoreTimeout = 10 * time.Second
+
 // errRenewalRefused marks a token endpoint refusing to renew a credential — a
 // 4xx answer, `invalid_grant` above all — as opposed to being unreachable or
 // erroring. Only the refusal says anything about the credential, and only the
@@ -84,6 +90,20 @@ func retryAfter(header string, now time.Time) time.Duration {
 	}
 	return max(0, min(wait, renewalBackoffMax))
 }
+
+// errRenewalOutcomeUnknown marks a renewal whose request reached the token
+// endpoint but whose answer was never read or never usable: a timeout or a
+// dropped connection after the request was written, or a success whose body
+// broke off, did not parse, or carried no access token. The
+// endpoint may have rotated the pair and spent the refresh token we still
+// hold, so the next renewal may present a spent token, which an endpoint with
+// reuse detection answers by revoking the session. Like any renewal without a
+// verdict it backs off, and it is logged as possibly spent.
+var errRenewalOutcomeUnknown = errors.New("token renewal sent but its answer was lost; the refresh token may be spent")
+
+// errStopped marks a renewal not started because the service is stopping
+// (Stop). It says nothing about the credential.
+var errStopped = errors.New("token renewal not started: the server is stopping")
 
 // errValueReplaced marks a forced renewal finding that the value it was forced
 // for has been replaced since: there is nothing to renew for that refusal.
@@ -177,9 +197,7 @@ func (s *Service) ensureFresh(ctx context.Context, secret *model.Secret, val *mo
 	if !renews(secret.Type) || !needsRenewal(secret.Type, val, now) {
 		return val, nil
 	}
-	renewed, err, _ := s.renewing.Do(secret.ID, func() (any, error) {
-		return s.renewLocked(ctx, secret.ProjectID, secret.ID, "")
-	})
+	fresh, _, err := s.renew(ctx, secret, "")
 	if err != nil {
 		if val == nil || strings.TrimSpace(val.Token) == "" {
 			return nil, err
@@ -193,11 +211,77 @@ func (s *Service) ensureFresh(ctx context.Context, secret *model.Secret, val *mo
 		}
 		return val, nil
 	}
-	fresh, ok := renewed.(*model.SecretValue)
-	if !ok {
-		return nil, fmt.Errorf("token renewal returned unexpected type %T", renewed)
-	}
 	return fresh, nil
+}
+
+// renew runs one renewal of the secret through its singleflight and waits for
+// it, or for ctx, whichever comes first. refused is renewLocked's. shared
+// reports whether this call joined a renewal another caller started.
+//
+// The renewal itself runs on a context detached from every caller's
+// (context.WithoutCancel), bounded by its own timeouts instead: an OAuth
+// refresh token rotates on use, so a refresh the endpoint processed whose
+// answer we did not read is a spent refresh token we keep, and presenting it
+// again can have the session revoked (#2006). A caller that goes away stops
+// waiting; the renewal carries on and stores the pair it rotated, for the next
+// resolve to use. It is the service's work, not the caller's: Stop waits for
+// it.
+func (s *Service) renew(ctx context.Context, secret *model.Secret, refused string) (*model.SecretValue, bool, error) {
+	detached := context.WithoutCancel(ctx)
+	ch := s.renewing.DoChan(secret.ID, func() (any, error) {
+		if !s.startWork() {
+			return nil, errStopped
+		}
+		defer s.work.Done()
+		return s.renewLocked(detached, secret.ProjectID, secret.ID, refused)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Shared, res.Err
+		}
+		renewed, ok := res.Val.(*model.SecretValue)
+		if !ok || renewed == nil {
+			return nil, res.Shared, fmt.Errorf("token renewal returned unexpected value %T", res.Val)
+		}
+		return renewed, res.Shared, nil
+	}
+}
+
+// startWork counts a renewal as the service's work for Stop to wait for, and
+// reports false, counting nothing, once Stop has begun.
+func (s *Service) startWork() bool {
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+	if s.stopped {
+		return false
+	}
+	s.work.Add(1)
+	return true
+}
+
+// Stop refuses every renewal not yet started and waits until those running
+// have returned, or ctx ends. It does not cancel them: a refresh already sent
+// may have spent the refresh token stored, and only letting it finish stores
+// the pair that replaced it. Each is bounded by its own timeouts.
+func (s *Service) Stop(ctx context.Context) error {
+	s.lifeMu.Lock()
+	s.stopped = true
+	s.lifeMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.work.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		slog.WarnContext(ctx, "stopped before an OAuth token renewal finished; a refresh token it spent may not be stored")
+		return fmt.Errorf("stop secret service: %w", ctx.Err())
+	}
 }
 
 // renewLocked re-reads the secret under the singleflight, re-checks freshness
@@ -212,18 +296,17 @@ func (s *Service) ensureFresh(ctx context.Context, secret *model.Secret, val *mo
 // is not the one refused and is not renewed for it (errValueReplaced): its
 // refresh token would be spent on a refusal it never drew, and the renewal
 // remembered against the wrong value (ADR 26-11-11-539 §2).
+//
+// ctx is detached from any caller (renew): it carries no deadline of its own,
+// and each step here bounds itself.
 func (s *Service) renewLocked(ctx context.Context, projectID, secretID, refused string) (*model.SecretValue, error) {
-	secret, err := s.store.GetSecret(ctx, projectID, secretID)
+	secret, val, err := s.readForRenewal(ctx, projectID, secretID)
 	if err != nil {
 		return nil, err
 	}
 	force := refused != ""
 	if force && secret.ValueGeneration() != refused {
 		return nil, errValueReplaced
-	}
-	val, err := s.store.OpenSecretValue(ctx, secret)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt secret: %w", err)
 	}
 	if val == nil {
 		return nil, fmt.Errorf("%s secret %s has no value", secret.Type, secretID)
@@ -242,13 +325,20 @@ func (s *Service) renewLocked(ctx context.Context, projectID, secretID, refused 
 		return nil, errRenewalBackingOff
 	}
 
-	renewed, err := refreshOAuthToken(ctx, val)
+	refreshCtx, cancelRefresh := context.WithTimeout(ctx, tokenRenewTimeout)
+	renewed, err := refreshOAuthToken(refreshCtx, val)
+	cancelRefresh()
 	if err != nil {
 		s.renewalFailed(ctx, secret, val, err)
 		return nil, err
 	}
 	s.clearBackoff(secretID)
 
+	// The endpoint has rotated the pair: the refresh token stored now is
+	// spent, so this write is what keeps the credential alive, and it gets a
+	// bound of its own rather than what the refresh left over.
+	storeCtx, cancelStore := context.WithTimeout(ctx, renewStoreTimeout)
+	defer cancelStore()
 	prevRevision := secret.Revision
 	//nolint:gosec // Secret values are marshaled before store encryption.
 	valueBytes, err := json.Marshal(renewed)
@@ -256,22 +346,33 @@ func (s *Service) renewLocked(ctx context.Context, projectID, secretID, refused 
 		return nil, err
 	}
 	secret.EncryptedValue = valueBytes
-	if err := s.store.UpdateSecretValueIfUnchanged(ctx, secret, prevRevision); err != nil {
+	if err := s.store.UpdateSecretValueIfUnchanged(storeCtx, secret, prevRevision); err != nil {
 		if isGenerationConflict(err) {
 			// Another process renewed first; its value is authoritative.
-			fresh, ferr := s.store.GetSecret(ctx, projectID, secretID)
-			if ferr != nil {
-				return nil, ferr
-			}
-			winner, ferr := s.store.OpenSecretValue(ctx, fresh)
-			if ferr != nil {
-				return nil, fmt.Errorf("decrypt secret: %w", ferr)
-			}
-			return winner, nil
+			_, winner, ferr := s.readForRenewal(ctx, projectID, secretID)
+			return winner, ferr
 		}
+		slog.ErrorContext(ctx, "OAuth token renewed but not stored; the refresh token stored is spent",
+			"projectId", secret.ProjectID, "secretId", secret.ID, "tokenHost", tokenHost(val.TokenURL), "error", err)
 		return nil, err
 	}
 	return renewed, nil
+}
+
+// readForRenewal reads a secret and opens its value, bounded by
+// renewStoreTimeout.
+func (s *Service) readForRenewal(ctx context.Context, projectID, secretID string) (*model.Secret, *model.SecretValue, error) {
+	ctx, cancel := context.WithTimeout(ctx, renewStoreTimeout)
+	defer cancel()
+	secret, err := s.store.GetSecret(ctx, projectID, secretID)
+	if err != nil {
+		return nil, nil, err
+	}
+	val, err := s.store.OpenSecretValue(ctx, secret)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decrypt secret: %w", err)
+	}
+	return secret, val, nil
 }
 
 // tokenExpired reports whether the token's stated expiry has passed. A token
@@ -336,13 +437,12 @@ func (s *Service) clearBackoff(secretID string) {
 // 26-12-01-840 §§2–3). A refusal is logged without a backoff: it is a verdict,
 // and what follows it is the rejection's to decide (ADR 0132).
 //
-// A renewal cut short by its caller going away (the request it renews for
-// canceled) is neither: the endpoint was never heard from, so nothing is
-// logged against it and no other box is held off for it.
+// A caller going away never reaches here: the renewal runs detached from it
+// (renew), so every failure seen here is the endpoint's own, timeouts
+// included. One whose request was sent and whose answer was lost
+// (errRenewalOutcomeUnknown) is logged as possibly having spent the refresh
+// token, since the next renewal will present it again.
 func (s *Service) renewalFailed(ctx context.Context, secret *model.Secret, val *model.SecretValue, err error) {
-	if ctx.Err() != nil {
-		return
-	}
 	attrs := []any{"projectId", secret.ProjectID, "secretId", secret.ID, "tokenHost", tokenHost(val.TokenURL), "error", withoutURL(err)}
 	if errors.Is(err, errRenewalRefused) {
 		slog.WarnContext(ctx, "OAuth token renewal refused", attrs...)
@@ -352,6 +452,10 @@ func (s *Service) renewalFailed(ctx context.Context, secret *model.Secret, val *
 	errors.As(err, &unanswered)
 	wait := s.backOff(secret.ID, secret.ValueGeneration(), unanswered.retryAfter, time.Now())
 	attrs = append(attrs, "status", unanswered.status, "retryAfter", unanswered.retryAfter, "backoff", wait)
+	if errors.Is(err, errRenewalOutcomeUnknown) {
+		slog.WarnContext(ctx, "OAuth token renewal sent but its answer was lost; the refresh token may be spent, backing off", attrs...)
+		return
+	}
 	slog.WarnContext(ctx, "OAuth token renewal got no answer about the credential; backing off", attrs...)
 }
 
@@ -453,19 +557,14 @@ func (s *Service) forceRenew(ctx context.Context, secret *model.Secret) renewal 
 	// not to renew. Reading that as "renewed and still refused" would condemn a
 	// credential nothing has tried yet, so a shared call that produced no new
 	// token settles nothing and the next report tries again.
-	renewed, err, shared := s.renewing.Do(secret.ID, func() (any, error) {
-		return s.renewLocked(ctx, secret.ProjectID, secret.ID, secret.ValueGeneration())
-	})
+	after, shared, err := s.renew(ctx, secret, secret.ValueGeneration())
 	if err != nil {
 		if errors.Is(err, errRenewalRefused) {
 			return renewalRefused
 		}
-		// Unreachable, erroring, unparseable, a store failure, or a value
-		// replaced since it was refused (errValueReplaced). Not a verdict.
-		return renewalUnavailable
-	}
-	after, ok := renewed.(*model.SecretValue)
-	if !ok || after == nil {
+		// Unreachable, erroring, unparseable, a store failure, a value
+		// replaced since it was refused (errValueReplaced), or the report
+		// gone before the renewal finished. Not a verdict.
 		return renewalUnavailable
 	}
 	if strings.TrimSpace(after.Token) != "" && after.Token != before.Token {
