@@ -396,7 +396,11 @@ body route without them, and none that names nothing else.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
-`origin/HEAD` stays unset. All six are `store.AgentDeclarations`. An agent
+`origin/HEAD` stays unset; and whether it takes each secret-bound variable's
+recorded scopes and plan (`secretMetadata`, `Pool.SecretMetadata`, ADR
+26-12-03-730), without which its sandboxes are sent none. All seven are
+`store.AgentDeclarations`; a change of `secretMetadata` sends the sentinels
+again, as the sentinel declarations' do. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel
 delivery, as drift, in the transaction that records it
