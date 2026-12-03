@@ -19,8 +19,11 @@ terminal, the directory is copied automatically.
 
 The box fetches its source through a read-only origin. Your host's files
 stay separate. `discobox push BOX` delivers your local commits into an
-existing box; it does not bring the box's changes home. Commit and push the
-agent's result to a Git host, then review and merge it in your normal workflow.
+existing box. `discobox pull BOX` brings the box's commits home: it is
+`git pull` run in your checkout, with the box where git takes the repository,
+over the CLI's own connection, so the box needs no Git host credentials. Or
+commit and push the agent's result to a Git host from the box, then review and
+merge it in your normal workflow.
 
 ## Harnesses
 
