@@ -1246,7 +1246,8 @@ flowchart LR
 - **Every start places**: sandbox.json at `/etc/discobox`, the machine's
   name (`/etc/hostname`, and an `/etc/hosts` resolving it at `127.0.1.1`: the
   sandbox's hostname a container sandbox gets from Docker, which a machine
-  would otherwise take from its base's files), the agent layer
+  would otherwise take from its base's files; the running kernel is named
+  too, where it is another), the agent layer
   when the pool's record does not say it is there, the units
   (`agentlayer.MachineUnits`: the agent's, the drop-in that runs
   `discobox-wire.service` on a machine, and `discobox-wire-in-place.service`)
