@@ -308,8 +308,10 @@ An agent can request access it lacks. Review the destination, methods,
 paths, lifetime, and the routes behind any named role. A request may ask for
 use, delegation to children, or both. Decide each part; approving use does
 not imply approving delegation. The console marks boxes with pending
-requests; open the request action to approve or deny it. Do not approve a
-role just because its name sounds appropriate.
+requests; open the request action to approve or deny it. A denial can carry
+a message to the box, saying why and what to ask for instead, which the agent
+reads with the denial. Do not approve a role just because its name sounds
+appropriate.
 
 Every request a box makes leaves through its pool's proxy: the box's network
 has no other route out. Outbound requests are subject to egress policy and
