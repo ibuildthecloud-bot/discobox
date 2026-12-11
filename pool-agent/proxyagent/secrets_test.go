@@ -1072,25 +1072,22 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 	}
 }
 
-// A secrets file the agent cannot read is set aside, so the agent starts and
-// the control plane's next push writes a fresh file; left in place, every
-// update would fail on reading it.
-func TestUpgradeStoredPoliciesSetsAnUnreadableFileAside(t *testing.T) {
+// A secrets file the agent cannot read is reported and left as it is: moving it
+// aside would start the proxy with no egress policy.
+func TestUpgradeStoredPoliciesLeavesAnUnreadableFile(t *testing.T) {
 	root := withTestRoot(t)
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"version":5,"clients":`), 0o600); err != nil {
+	raw := `{"version":5,"clients":`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpgradeStoredPolicies(root, testProjectID, testPoolID); err != nil {
-		t.Fatalf("an unreadable file stopped the upgrade: %v", err)
+	if err := UpgradeStoredPolicies(root, testProjectID, testPoolID); err == nil {
+		t.Fatal("an unreadable file was upgraded without an error")
 	}
-	if _, err := os.Stat(path + ".unreadable"); err != nil {
-		t.Fatalf("the unreadable file was not kept aside: %v", err)
-	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "box", nil, nil, nil, nil); err != nil {
-		t.Fatalf("a push after the file was set aside: %v", err)
+	if kept, err := os.ReadFile(path); err != nil || string(kept) != raw {
+		t.Fatalf("the unreadable file = %q, %v; want it left as it was", kept, err)
 	}
 }

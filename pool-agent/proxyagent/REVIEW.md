@@ -22,6 +22,7 @@
 - Read legacy blocked or judged routes as an explicit refusal of their
   entire required list, including routes stored outside the main lists.
   Preserve list boundaries through rewriting and rollback readers.
+- An unreadable SecretsFile never becomes an empty one: the file holds each restricted sandbox's egress list, and a proxy started without it counts every sandbox as unrestricted. The agent logs the failure and starts; the proxy refuses the file.
 - A route in SecretsFile is read strictly by this release's agent: a field it
   does not know fails the whole file's read, and it then holds no sentinel
   route (it fails closed) rather than reading past the field, so a rollback

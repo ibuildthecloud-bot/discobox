@@ -114,23 +114,12 @@ const secretsDocVersion = 5
 // An older reader of the rewritten snapshot cannot recover retired policy.
 //
 // A file this agent cannot read (damaged, or holding a route field a newer
-// agent wrote before a rollback) is set aside, under the same name with
-// ".unreadable" added, and the agent goes on with none. The proxy cannot use
-// the file either and holds no sentinel route from it, and every update reads
-// the file first, so left in place it would fail each push the control plane
-// makes and nothing would repair it.
+// agent wrote before a rollback) returns an error, which the agent logs and
+// goes on past. The file is left in place: the proxy refuses to serve an
+// unreadable file, which holds every restricted sandbox's egress list, so it
+// keeps failing closed, and moving it aside would start the proxy with no
+// egress policy, which counts every sandbox as unrestricted.
 func UpgradeStoredPolicies(root layout.Root, projectID, poolID string) error {
-	path := root.ProxySecretsFile(projectID, poolID)
-	secretsFileMu.Lock()
-	_, readErr := readSecretsDoc(path)
-	if readErr != nil {
-		if err := os.Rename(path, path+".unreadable"); err != nil {
-			secretsFileMu.Unlock()
-			return errors.Join(readErr, err)
-		}
-		slog.Default().Error("the proxy's secrets file is unreadable; set it aside and started with none", "path", path, "error", readErr)
-	}
-	secretsFileMu.Unlock()
 	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		return doc.Version < secretsDocVersion && (doc.Version > 0 || len(doc.Clients) > 0 || len(doc.Routes) > 0)
 	})
