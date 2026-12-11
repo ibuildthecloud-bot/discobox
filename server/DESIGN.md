@@ -985,6 +985,15 @@ would think it started alone (ADR 26-12-08-417 §7). A server stopping on
 purpose drains once it stops serving, handing its pools' channels over as
 its services stop rather than after.
 
+The release that makes credential routes allow-only is a stop-every-server
+upgrade, and so is a rollback from it, as the first leasing release was. The
+first new server converts the stored routes to the refusal `[{"hosts":[]}]`,
+which an older peer sends to a pool whose API refuses a route with no host,
+and a `blocked` route an older peer writes afterwards fails a new peer's
+strict decoder; the pool agent's report toggles `sentinelStrictMethods`
+between the two. No fence keeps them apart, so stop every server first
+([the runbook](../docs/agent-credentials-protocol.md#upgrading-existing-installations)).
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context

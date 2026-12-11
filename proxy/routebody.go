@@ -16,8 +16,9 @@ import (
 // 26-10-27-880 §4), before and after it is decoded. The audit spools a body
 // whole, with no limit of its own to borrow, so this is the limit: a GraphQL
 // document, a JSON-RPC call or a form is far smaller. A body past it answers
-// false; what a route makes of that is secretroute's rule (its REVIEW.md,
-// "unreadable, never unparsable").
+// false; what a route makes of that is secretroute's rule (its REVIEW.md: an
+// unreadable body that may carry a method override cannot satisfy a
+// method-scoped route).
 const routeBodyLimit = 1 << 20
 
 // routeBody is a request's body as a route reads it

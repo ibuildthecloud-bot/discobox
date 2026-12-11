@@ -335,8 +335,21 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 		t.Fatal(err)
 	}
 
+	var revisionBefore int
+	if err := write.Table("secret_bindings").Where("id = ?", "bind-old").Select("revision").Scan(&revisionBefore).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	// A binding's receipt was rewritten, so its revision advanced: grant marks
+	// are keyed on it, as every other write of a binding does.
+	var revisionAfter int
+	if err := write.Table("secret_bindings").Where("id = ?", "bind-old").Select("revision").Scan(&revisionAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if revisionAfter != revisionBefore+1 {
+		t.Fatalf("revision of the binding whose receipt was converted = %d, want %d", revisionAfter, revisionBefore+1)
 	}
 	refusing := secretroute.RefusingList()
 	allowedRoutes := []model.SecretRoute{{Hosts: []string{"api.github.com"}, Methods: []string{"GET"}}}

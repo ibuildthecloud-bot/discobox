@@ -235,6 +235,8 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = active.Release() }()
+	// An unreadable secrets file is set aside inside this call, not a reason
+	// to stop: the whole pool would crash-loop on it.
 	if err := proxyagent.UpgradeStoredPolicies(root, bootstrap.ProjectID, bootstrap.PoolID); err != nil {
 		return fmt.Errorf("upgrade stored proxy policies: %w", err)
 	}

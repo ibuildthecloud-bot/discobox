@@ -277,6 +277,12 @@ type routeTable struct {
 	table   string
 	columns []routeColumn
 	holders func(tx *gorm.DB, id string) ([]sandboxRef, error)
+	// revisioned: the row has a revision its writers advance with every
+	// change (the store's secret and binding writes), so the rewrite advances
+	// it too. Grant marks are keyed on a binding's revision, and harness
+	// capture supersession on a secret's, and neither notices a rewrite that
+	// leaves it.
+	revisioned bool
 }
 
 // routeColumn is one column holding routes, and every place in its document
@@ -309,11 +315,11 @@ var (
 
 // routeTables are every stored column that holds routes.
 var routeTables = []routeTable{
-	{table: "secrets", holders: secretHolders, columns: []routeColumn{
+	{table: "secrets", revisioned: true, holders: secretHolders, columns: []routeColumn{
 		{column: "routes", places: routeList},
 		{column: "route_constraints", places: routeLists},
 	}},
-	{table: "secret_bindings", holders: bindingHolders, columns: []routeColumn{
+	{table: "secret_bindings", revisioned: true, holders: bindingHolders, columns: []routeColumn{
 		{column: "routes", places: routeList},
 		{column: "receipt", places: receiptRoutes},
 	}},
@@ -498,6 +504,9 @@ func upgradeRouteRow(db *gorm.DB, table routeTable, columns []routeColumn, row m
 	}
 	if len(updates) == 0 {
 		return nil
+	}
+	if table.revisioned && db.Migrator().HasColumn(table.table, "revision") {
+		updates["revision"] = gorm.Expr("revision + 1")
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Table(table.table).Where("id = ?", id).UpdateColumns(updates).Error; err != nil {

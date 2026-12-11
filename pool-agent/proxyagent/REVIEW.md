@@ -22,10 +22,14 @@
 - Read legacy blocked or judged routes as an explicit refusal of their
   entire required list, including routes stored outside the main lists.
   Preserve list boundaries through rewriting and rollback readers.
-- A field added to a route in SecretsFile is read past by an older agent's
-  `json.Unmarshal`, at the same `secretsDocVersion`, and a version bump does
-  not help, since a reader takes any version from its own up as its own. If
-  dropping the field widens the route (a body block read away leaves an open
+- A route in SecretsFile is read strictly by this release's agent: a field it
+  does not know fails the whole file's read, and it then holds no sentinel
+  route (it fails closed) rather than reading past the field, so a rollback
+  to it from a newer agent loses the routes, never widens them. Agents from
+  before it read past an added field with `json.Unmarshal`, at the same
+  `secretsDocVersion`, and a version bump does not help, since a reader takes
+  any version from its own up as its own. So a field that can widen a route
+  still gets its own key. If dropping the field widens the route (a body block read away leaves an open
   route for the headers), keep such routes outside the lists an older agent
   reads (`bodyRoutes`), so it holds the lists without them, never wider.
   Each new kind of such route gets a key of its own (`websocketRoutes`): one

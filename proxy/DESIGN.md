@@ -692,7 +692,8 @@ Key properties:
   before or after decoding, in another or a stacked encoding, of undeclared
   length, or on a request that upgrades its connection — answers false. What
   a route makes of a body it cannot read is the engine's to say, not the
-  proxy's: see `pkg/secretroute/REVIEW.md` ("unreadable, never unparsable").
+  proxy's: see `pkg/secretroute/REVIEW.md` (an unreadable body that may carry a
+  method override cannot satisfy a method-scoped route).
   A body of undeclared length is never read ahead, for the reason the retry
   gives (a stream whose sender waits on the response), so a chunked or
   HTTP/2 body without a `Content-Length` always answers false. The `401`

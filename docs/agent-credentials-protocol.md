@@ -576,6 +576,17 @@ variable asked for. See
 
 ### Upgrading existing installations
 
+Stop every control-plane server before starting the first migrated one, on
+PostgreSQL too: this is not a rolling upgrade. A server from before it
+sends a converted refusal, a route naming no host, to a pool whose API
+refuses it, which fails the whole delivery to each box holding one, and it
+can write a `blocked` route a migrated server then refuses to read.
+
+The API's route `hosts` no longer has a minimum of one, because a converted
+refusal names none. A client generated before this release (an older CLI, a
+console, or a box's pinned CLI) rejects any listing of secrets, bindings or
+requests that holds one, so upgrade those with the control plane.
+
 Before starting the migrated control plane, stop the credential-serving
 proxy on every pool with existing credential holders. Keep delivery
 stopped until each pool is running the upgraded agent and proxy and the
