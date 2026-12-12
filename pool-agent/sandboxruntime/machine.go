@@ -1594,9 +1594,14 @@ func (r *MachineSandboxRuntime) agentListenAddress(ctx context.Context, inst mac
 // there (#2276). An apply that systemd ended or re-executed under
 // (errApplyInitCutShort) is placed again the same way, as an apply run
 // again converges (ADR 26-11-23-458 §5), and fails the start as it is when
-// it keeps being cut short: its init answered (#2287). Only an init that
-// stays gone is recorded as lost (recordGuestInitFailure), which every later
-// start refuses until a repair (ADR 26-12-07-469).
+// it keeps being cut short: its init answered (#2287). An apply whose
+// system bus refused it after apply's own wait for that bus met a systemd
+// that answered and then went away, as one that was stopping does (#2443):
+// it is returned marked (errApplyBusRefused), and the start restarts the
+// machine and places again (startLocked), since a restart is a boot whose
+// agent is told it was woken. Only an init that stays gone is recorded as
+// lost here (recordGuestInitFailure), which every later start refuses until
+// a repair (ADR 26-12-07-469). A caller gone records nothing.
 func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord, after placeAfter) (bool, *placedRecord, error) {
 	for attempt := 1; ; attempt++ {
 		moved, pending, err := r.placeOnce(ctx, sandboxID, inst, record, after)
@@ -1605,6 +1610,10 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		cutShort := errors.Is(err, errApplyInitCutShort)
 		if err == nil || !notRunning && !cutShort || errors.As(err, &lost) {
 			return moved, pending, err
+		}
+		// A caller gone says nothing of the guest.
+		if ctx.Err() != nil {
+			return false, nil, err
 		}
 		if attempt == guestInitPlacements {
 			// An init that answered each time ended under apply, and is
@@ -1629,6 +1638,15 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		slog.InfoContext(ctx, "a sandbox machine's guest init runs again; placing it again", "sandboxId", sandboxID)
 	}
 }
+
+// errApplyBusRefused marks an apply whose system bus refused it after
+// apply's own wait for that bus: the start restarts the machine and places
+// again (startLocked).
+var errApplyBusRefused = errors.New("the guest's systemd refused its bus to provision apply")
+
+// applyBusRefusedStderr is what systemctl prints when the bus it reaches has
+// no systemd behind it.
+const applyBusRefusedStderr = "Failed to connect to system scope bus via local transport: Connection refused"
 
 // errApplyInitCutShort marks an apply that the guest's systemd ended or
 // re-executed under (applyInitCutShort): place places it again.
@@ -1825,23 +1843,28 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		result, err = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil)
+		applyCtx, cancel := detachApply(ctx)
+		result, err = provisioner.Run(applyCtx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil)
+		cancel()
 	default:
-		result, err = provisioner.Provision(ctx, guest, provisioner.Plan{
+		applyCtx, cancel := detachApply(ctx)
+		result, err = provisioner.Provision(applyCtx, guest, provisioner.Plan{
 			Dir:     "/",
 			Tree:    reader,
 			Command: machine.ExecRequest{Argv: applyCommand},
 		})
+		cancel()
 	}
 	if err != nil {
 		tail := strings.TrimSpace(string(result.Stderr))
 		if tail != "" {
 			err = fmt.Errorf("%w: %s", err, tail)
 		}
-		// A bus refused after apply's own wait for it is an init that runs
-		// and does not answer: lost, not a gap to wait out.
-		if !errors.Is(err, machine.ErrGuestNotRunning) && strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
-			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
+		// A bus refused after apply's own wait for it is a systemd that
+		// answered and then went away: the start restarts the machine for
+		// it.
+		if !errors.Is(err, machine.ErrGuestNotRunning) && strings.Contains(tail, applyBusRefusedStderr) {
+			return false, nil, fmt.Errorf("provision sandbox %s's machine: %w: %w", sandboxID, errApplyBusRefused, err)
 		}
 		if !errors.Is(err, machine.ErrGuestNotRunning) && applyInitCutShort(tail) {
 			return false, nil, fmt.Errorf("provision sandbox %s's machine: %w: %w", sandboxID, errApplyInitCutShort, err)
@@ -1861,6 +1884,31 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		return false, &placement, nil
 	}
 	return false, nil, r.writePlaced(sandboxID, placement)
+}
+
+// applyTimeout bounds an apply in a sandbox machine's guest, run on past its
+// start's caller: apply's own wait for systemd's bus (five minutes at most)
+// and the wiring and agent start after it. A variable so tests can shorten
+// it.
+var applyTimeout = 10 * time.Minute
+
+// detachApply is the context an apply in the guest runs under: the start's,
+// with its cancellation taken off and applyTimeout as its own bound.
+// `apply --restart-agent` stops the agent's units before it wires the
+// machine again, and one killed when the start's caller went (the server's
+// channel dropped as it restarted) was cut off part way through that wiring
+// (#2443). Run to its end, it is recorded placed, and the next start finds
+// it so. The steps before it (stopping the placed agent, the copies) still
+// end with the caller; they record nothing, so the next start places in
+// full.
+//
+// Unlike a stop through driveDown, which its caller stops waiting for, the
+// start waits for the apply and holds the sandbox's power lock until it
+// ends: a stop, or a retried start's own apply, would otherwise land on a
+// guest still being wired, the cut this prevents. So every power operation
+// on the sandbox can wait up to applyTimeout behind it.
+func detachApply(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), applyTimeout)
 }
 
 // recordGuestInitFailure records that the sandbox's guest init is gone, so
