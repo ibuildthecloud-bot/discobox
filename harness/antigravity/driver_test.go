@@ -80,6 +80,25 @@ func TestLaunchDeliversThePrompt(t *testing.T) {
 	}
 }
 
+// The launcher writes its own files privately, but agy and everything it runs
+// keep the box's umask: a private one breaks files shared with another user,
+// such as a non-root container's bind mount.
+func TestLaunchLeavesTheAgentTheBoxsUmask(t *testing.T) {
+	requireLauncherTools(t)
+	t.Setenv("GEMINI_API_KEY", "")
+	want, err := exec.CommandContext(t.Context(), "sh", "-c", "umask").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, status := launchertest.Run(t, "agy", map[string]string{"agy": "#!/bin/sh\numask\n"}, nil, "")
+	if status != 0 {
+		t.Fatalf("launch.sh: exit status %d", status)
+	}
+	if strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
+		t.Fatalf("agy umask = %q, want the box's %q", strings.TrimSpace(got), strings.TrimSpace(string(want)))
+	}
+}
+
 func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 	requireLauncherTools(t)
 	t.Setenv("GEMINI_API_KEY", "")

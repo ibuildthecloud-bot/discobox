@@ -8,23 +8,40 @@ the vendor updater with `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 The launcher adds the current directory to Antigravity's local workspace trust
 list under the harness capture lock. It turns on tool auto-approval and reads
 the prompt from `DISCOBOX_PROMPT_FILE` through `discobox-harness-prompt
---message`, passing it as one `--prompt-interactive=` argument. On `--resume`,
-it passes `--continue` only when `cache/last_conversations.json` names a
-conversation for the current directory whose `conversations/<id>.db` exists;
-otherwise it starts fresh with the prompt. Google shows its own terms and
-telemetry choices during signed-out onboarding. Save-back captures completed
-onboarding flags from `cache/onboarding.json` (never pre-seeded in the bundle
-and omitted while incomplete) so subsequent boxes using a saved harness
-configuration do not re-prompt for theme and first-run setup. The launcher adds
-a Discobox instruction to the personal `~/.gemini/AGENTS.md`. Antigravity
-discovers skills in the standard `.agents/skills` directory and reads
-instructions from the workspace.
+--message`, passing it as one `--prompt-interactive=` argument.
 
-Consumer OAuth uses Antigravity's file-based storage. Save-back exchanges a
-local login for a sentinel through the normal harness change flow. The control
-plane stores the refresh token and renews the login with the vendor client
-metadata from the registered bundle. Only the access-token sentinel enters
-subsequent boxes. The save-back document excludes local trust and
+A resume continues only a conversation there is. `agy --continue` with none
+opens an empty session, exits 0 and drops the prompt. A conversation is
+recorded only once a message is sent: its ID under the canonical workspace
+path in `cache/last_conversations.json`, and its store at
+`conversations/<id>.db`. So on `--resume` the launcher passes `--continue`
+only when both exist for the current directory, and otherwise starts fresh
+with the prompt (agy 1.5.21).
+
+On first run, `agy` asks for a colour scheme and then shows Google's Terms of
+Service with an interaction-data choice, checked by default. Discobox answers
+neither. Finishing that screen sets `onboardingComplete` and
+`consumerOnboardingComplete` in `cache/onboarding.json`; the data choice is
+not kept in any local file. Save-back captures only those completion flags,
+and only once they are true, and the bundle never seeds them. A saved
+configuration therefore skips the screen only for the person who has already
+accepted it under that saved login.
+
+The launcher adds a Discobox instruction to the personal
+`~/.gemini/AGENTS.md`. Antigravity discovers skills in the standard
+`.agents/skills` directory and reads instructions from the workspace.
+
+Consumer OAuth uses Antigravity's file-based storage at
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. The bundle sets
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, so the choice does not depend on
+`agy` detecting a container (a VM-backed box is not one) or an SSH peer, and
+no keyring is started. Save-back exchanges a local login for a sentinel
+through the normal harness change flow. The control plane stores the refresh
+token and renews the login with the vendor client metadata from the
+registered bundle. Only the access-token sentinel enters subsequent boxes.
+Only the control plane spends the client secret, and the pool protocol does
+not carry it. It is still public: it is in the bundle's `image.json`, which
+every box with this harness has. The save-back document excludes local trust and
 credential-bearing provider settings.
 
 The manifest records Google's OAuth client ID and client secret for the
@@ -34,9 +51,13 @@ non-confidential metadata for this installed client. Users' OAuth tokens
 remain confidential.
 
 A Gemini API key can be created as a Discobox secret and bound to this harness
-as `GEMINI_API_KEY`. The launcher selects the Gemini provider for that session.
-The binding persists through the normal secret configuration. The CLI itself
-reads its API key from the environment.
+as `GEMINI_API_KEY`. The CLI reads the key from the environment and uses it
+only with `modelProvider: "gemini"`. The launcher passes that provider as a
+session-only `--settings` override whenever the key is bound, rather than
+saving it in `settings.json`. A saved provider would outlive the binding: once
+the key is unbound, the next box would start in key-only mode with no key and
+no way back to Google sign-in. The binding persists through the normal secret
+configuration.
 
 Antigravity negotiates OSC 7501 and reports a blocked state at the sign-in
 prompt. Other transitions still need verification. The CLI exposes only

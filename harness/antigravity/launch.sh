@@ -10,36 +10,39 @@ set -eu
 # argument is ignored.
 
 # Trust only the directory this session starts in. Serialize writes with
-# Discobox's other updates to Antigravity's home configuration.
-umask 077
+# Discobox's other updates to Antigravity's home configuration. The private
+# umask is for these files only: agy and everything it runs keep the box's.
 workspace=$(pwd -P)
-mkdir -p "$HOME/.config/discobox" "$HOME/.gemini" "$HOME/.gemini/antigravity-cli"
 (
-    flock -x 9
-    settings=$HOME/.gemini/antigravity-cli/settings.json
-    tmp=$(mktemp "$settings.XXXXXX")
-    trap 'rm -f "$tmp"' EXIT
-    if [ -e "$settings" ]; then
-        cat "$settings"
-    else
-        printf '{}\n'
-    fi | jq -e --arg cwd "$workspace" '
-        if $cwd == "/" then .
-        else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd] | unique) end
-    ' > "$tmp"
-    mv -f "$tmp" "$settings"
+    umask 077
+    mkdir -p "$HOME/.config/discobox" "$HOME/.gemini" "$HOME/.gemini/antigravity-cli"
+    (
+        flock -x 9
+        settings=$HOME/.gemini/antigravity-cli/settings.json
+        tmp=$(mktemp "$settings.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        if [ -e "$settings" ]; then
+            cat "$settings"
+        else
+            printf '{}\n'
+        fi | jq -e --arg cwd "$workspace" '
+            if $cwd == "/" then .
+            else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd] | unique) end
+        ' > "$tmp"
+        mv -f "$tmp" "$settings"
 
-    # Keep the platform guidance in the CLI's personal instruction file.
-    # A real file in the home is safe to edit without following a link into
-    # a checkout or overwriting its instructions.
-    guidance=$HOME/.gemini/AGENTS.md
-    if [ ! -L "$guidance" ] && ! grep -qsF '<!-- discobox-platform -->' "$guidance"; then
-        {
-            printf '\n<!-- discobox-platform -->\n'
-            printf '%s\n' 'This workspace runs inside a Discobox. Read the discobox skill before managing the box, requesting credentials, or accessing services outside the workspace.'
-        } >> "$guidance"
-    fi
-) 9>"$HOME/.config/discobox/harness-capture.lock"
+        # Keep the platform guidance in the CLI's personal instruction file.
+        # A real file in the home is safe to edit without following a link into
+        # a checkout or overwriting its instructions.
+        guidance=$HOME/.gemini/AGENTS.md
+        if [ ! -L "$guidance" ] && ! grep -qsF '<!-- discobox-platform -->' "$guidance"; then
+            {
+                printf '\n<!-- discobox-platform -->\n'
+                printf '%s\n' 'This workspace runs inside a Discobox. Read the discobox skill before managing the box, requesting credentials, or accessing services outside the workspace.'
+            } >> "$guidance"
+        fi
+    ) 9>"$HOME/.config/discobox/harness-capture.lock"
+)
 
 # Antigravity records each workspace's latest conversation ID in
 # cache/last_conversations.json (keyed by canonical workspace path) and stores
