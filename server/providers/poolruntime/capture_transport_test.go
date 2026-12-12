@@ -16,7 +16,7 @@ import (
 // Exercise Create, including ogen's request encoder, rather than only the
 // intermediate mapper: capture has to survive the real control-plane/pool hop.
 func TestCreateTransmitsHarnessCaptureDefinitionAndBaseline(t *testing.T) {
-	definition := harnesscapture.Definition{Version: 1, Watch: []string{"~/.settings.json"}, ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"}, Settings: []harnesscapture.Setting{{Path: "~/.settings.json", Format: "json", Exclude: []string{"apiKey", "env"}}}, Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_TOKEN", Types: []string{"token", "oauth"}, Host: "api.example.com", OAuth: &harnesscapture.OAuth{TokenURL: "https://vendor.example/token", ClientID: "client", Encoding: "form"}}}}
+	definition := harnesscapture.Definition{Version: 1, Watch: []string{"~/.settings.json"}, ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"}, Settings: []harnesscapture.Setting{{Path: "~/.settings.json", Format: "json", Exclude: []string{"apiKey", "env"}}}, Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_TOKEN", Types: []string{"token", "oauth"}, Host: "api.example.com", OAuth: &harnesscapture.OAuth{TokenURL: "https://vendor.example/token", ClientID: "client", Encoding: "form"}}}} //nolint:gosec // G101: synthetic public client metadata.
 	// A provider's sign-in and its OAuth client secret are for the control
 	// plane and clients outside a box: the pool's protocol has neither, so a
 	// definition declaring them must still reach the pool, without them.
