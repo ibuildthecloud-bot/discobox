@@ -132,6 +132,11 @@
   missing, skipped the wait, and seconds later `provision.Apply` found it
   and ran `systemctl` on a bus not yet up, the #1240 failure on an archil
   pool box (#1819).
+  The wait counts "stopping" as no answer, as it does "offline": a systemd
+  going away answers that and then refuses the next `systemctl` (#2443).
+  It does not wait out "starting", which answers and can last minutes. A
+  wait that ends names the last state it read, which the pool logs with
+  apply's failure.
 
 - **A `merge: json` source that stops setting a member sets it to `null`
   instead of dropping it.** The merge keeps every member the file there has
