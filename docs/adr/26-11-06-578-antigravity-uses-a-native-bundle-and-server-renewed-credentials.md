@@ -3,6 +3,25 @@
 - **Status**: Accepted (extends 0114 §§1, 7 beyond npm; preserves its pin, refresh and retention rules)
 - **Date**: 2026-11-06
 - Accepted by the owner by merging #753, 2026-11-18. The owner confirmed the sign-in scope on 2026-12-02.
+- Amended 2026-12-12, before anything shipped against it, by #744's
+  implementation (#2435). Probes against `agy` 1.5.21 in a box changed three
+  things:
+  - **Completed onboarding travels with a saved login (§4).** Finishing the
+    Terms of Service screen sets `onboardingComplete` and
+    `consumerOnboardingComplete` in `cache/onboarding.json`; the
+    interaction-data choice is kept in no local file. Save-back captures those
+    flags only once they are true, after the person has answered the screen in
+    their own box. A box using that saved login skips the screen, as Claude
+    Code's saved login skips its onboarding. Nothing unattended accepts the
+    terms, so §2 still holds. The owner made this change in `28fdd8b`.
+  - **The Gemini provider is a session override (§2).** The launcher passes
+    `--settings '{"modelProvider":"gemini"}'` whenever `GEMINI_API_KEY` is
+    bound, instead of saving the provider as a preference. A saved provider
+    outlives the binding and leaves the next box in key-only mode with no
+    key. `--settings` merges with `settings.json`, so workspace trust holds.
+  - **File token storage is forced (§2's open gate).** The bundle sets
+    `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, which `agy` logs as the reason it
+    uses file storage. No SSH peer or container detection is needed.
 - **Issue**: [#744](https://github.com/discobox-ai/discobox/issues/744)
 - **Related**: [0114](0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md),
   [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md).

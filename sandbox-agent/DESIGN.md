@@ -909,7 +909,7 @@ and no sandbox is an image of its own (ADR 26-10-16-423 §10).
 
 `task dev` starts `internal/cmd/discobox-docker-image-watch`, which initially
 builds the sandbox base image, the agent, pool and platform bundles, and for Codex,
-Claude Code, OpenCode, Copilot, omp, pi, and Shell the bundle
+Claude Code, OpenCode, Copilot, omp, pi, Antigravity and Shell the bundle
 (`discobox-harness-<name>`, `DISCOBOX_HARNESS_<NAME>_BUNDLE`). The bundles are
 `FROM scratch`. The watcher tracks shared Docker/runtime inputs plus this
 folder's own `image.json` (the platform's manifest layer) and each harness

@@ -318,7 +318,10 @@ coding harnesses; shell carries no capture implementation.
   ([ADR 26-10-16-423](../docs/adr/26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §4): its `provision.yaml` installs the CLI (`install-cli.sh`) and places
   each file where the harness reads it, requiring the platform features it
-  runs on (`node`, and `bun` for omp). An npm CLI is installed by the node
+  runs on (`node`, and `bun` for omp). A native CLI (antigravity's `agy`) is
+  a `download` step instead: a pinned archive per architecture, checked
+  against its SHA-256, unpacked under `/usr/local/lib/discobox/<harness>`
+  and linked into `/usr/local/bin`. An npm CLI is installed by the node
   feature's `npm-global`: with the npm the node feature chose (adopted or
   its own), into Discobox's prefix `/usr/local/lib/discobox/npm`, its
   commands linked into `/usr/local/bin` — never `npm install -g`, whose npm
@@ -516,6 +519,7 @@ a denylist, so an event the CLI ships next is not published by default.
 | [copilot](copilot/DESIGN.md#hooks) | `/etc/github-copilot/policy.d/discobox.json` |
 | [omp](omp/DESIGN.md#hooks) | extension in `~/.omp/agent/extensions/` (no system layer, [ADR 26-10-14-718](../docs/adr/26-10-14-718-the-omp-harness-imports-its-credentials-and-publishes-through-an-extension.md)) |
 | [pi](pi/DESIGN.md#hooks) | extension in `~/.pi/agent/extensions/` (no system layer, [ADR 26-10-15-259](../docs/adr/26-10-15-259-the-pi-harness-delivers-auth-json-and-exchanges-copilot-in-the-sandbox.md)) |
+| [antigravity](antigravity/DESIGN.md) | none: `agy` has only user and workspace hook layers, neither safe from the workspace's overrides, so it publishes no events; its state comes from OSC 7501 |
 
 Every hook runs `discobox-hook-publish --provider <harness> --event <name>`,
 the sandbox agent's generic publisher.
@@ -602,9 +606,9 @@ A harness's *policy* baseline turns its CLI's own approval prompts and inner
 sandbox off, since the sandbox is the isolation boundary. Where it lives
 decides whether a saved harness change can override it, so it is chosen per
 harness: a system layer the user's settings file cannot replace (codex-cli),
-the image's env or a launch flag (opencode, copilot, omp, pi), or a bundle
-default in the user's own settings file that a saved or configured file
-deliberately takes precedence over (claude-code). Each harness's `DESIGN.md`
+the image's env or a launch flag (opencode, copilot, omp, pi, antigravity),
+or a bundle default in the user's own settings file that a saved or
+configured file deliberately takes precedence over (claude-code). Each harness's `DESIGN.md`
 says where its baseline is and why.
 
 ## Credentials
